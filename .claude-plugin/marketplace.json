@@ -28,6 +28,11 @@
       "name": "session-done-mark",
       "source": "./session-done-mark",
       "description": "「完了」と一言だけ入力されたときに、worktree・ブランチには触れずセッションタイトルの先頭に【完了】を付けるだけのスキル"
+    },
+    {
+      "name": "hidden-desktop-ui-check",
+      "source": "./hidden-desktop-ui-check",
+      "description": "デスクトップアプリの画面を、画面に映らない Windows の別のデスクトップの中で起動・操作・撮影して確かめるスキル。使っている人の前面の窓・マウス・キー入力を奪わない"
     }
   ]
 }

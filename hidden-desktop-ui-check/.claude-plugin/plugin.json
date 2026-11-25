@@ -1,0 +1,9 @@
+{
+  "name": "hidden-desktop-ui-check",
+  "version": "0.1.0",
+  "description": "デスクトップアプリ（WPF・WinForms など）の画面を、画面に映らない Windows の別のデスクトップの中で起動・操作・撮影して確かめるスキル。使っている人の前面の窓・マウス・キー入力を奪わない。",
+  "author": {
+    "name": "h-yamaguchi",
+    "email": "h-yamaguchi@use-eng.co.jp"
+  }
+}

@@ -11,6 +11,7 @@ USE Engineering 社内向けの自作 Claude Code プラグイン群を管理す
 - `sumtime-daily-report` … その日の作業から SumTime の予実入力を提案・登録する
 - `hrmos-timecard-check` … HRMOS勤怠の打刻漏れを PC の操作記録から補正する
 - `session-done-mark` … 「完了」の一言でセッションタイトルに【完了】を付ける（後片付けはしない）
+- `hidden-desktop-ui-check` … デスクトップアプリの画面を、画面に映らない別のデスクトップで起動・操作・撮影して確かめる（使っている人のマウス・キー入力を奪わない）
 
 > **メモ**：`test-spec-html` は仕様駆動フローとの親和性から `spec-driven-dev-skills` マーケットプレース
 > （プラグイン `spec-driven-toolkit`）へ移動しました。`spec-driven-toolkit@spec-driven-dev-skills` を
