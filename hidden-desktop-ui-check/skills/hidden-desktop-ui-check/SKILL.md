@@ -74,6 +74,7 @@ Claude がアプリの画面を起動・操作して確かめるときに、**�
 | B7 | `pwsh -File` からは配列の引数を渡せない（`--` も効かない） | PowerShell ツールから `& ... -Arguments @(...)` で呼ぶ。外から呼ぶときは `-ArgumentLine` |
 | B8 | 名前で探した要素が、ボタンそのものではなく中の文字（Text）のことがある | `Invoke-UiButton`・`Select-UiItem` は親をたどって押せる要素を探す。押せる要素に `AutomationProperties.Name` を付けておくと確実 |
 | B9 | カードなど、Border に MouseBinding で付けたクリックは UI Automation から押せない | 押せる要素は Button にする（キーボードでも操作できるようになる） |
+| B10 | プロセスの `MainWindowHandle` が、アプリの窓ではなく IME の小さな窓（class=`UAC_InputIndicatorOverlayWnd`）を指すことがある。そこから探すと要素が1つも見つからない（2026-12-04 takumafoods の WPF で実際に起きた） | `Get-ProbeWindow` を使う（プロセスの最上位の窓から IME の窓を除いて探す。窓が複数あるときは `-Title` で選ぶ）。`AutomationElement.FromHandle($p.MainWindowHandle)` を直接書かない |
 
 ## 影響が無いことを確かめたいとき
 

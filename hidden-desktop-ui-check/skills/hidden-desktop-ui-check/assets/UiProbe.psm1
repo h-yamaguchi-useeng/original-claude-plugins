@@ -22,7 +22,10 @@ function Write-ProbeLog {
 }
 
 function Start-ProbeApp {
-    <# アプリを起動し、メインウィンドウが出るまで待つ。戻り値は Process #>
+    <#
+        アプリを起動し、何かの窓が出るまで待つ。戻り値は Process。
+        出た窓が IME の小さな窓のこともある（B10）＝操作する窓は Get-ProbeWindow で探す
+    #>
     param(
         [Parameter(Mandatory)][string]$Path,
         [string[]]$Arguments = @(),
@@ -46,10 +49,33 @@ function Start-ProbeApp {
 }
 
 function Get-ProbeWindow {
-    <# プロセスのメインウィンドウの AutomationElement #>
-    param([Parameter(Mandatory)][System.Diagnostics.Process]$Process)
-    $Process.Refresh()
-    $script:A::FromHandle($Process.MainWindowHandle)
+    <#
+        プロセスのアプリの窓の AutomationElement。出るまで待つ。
+        MainWindowHandle は使わない＝アプリの窓ではなく IME の小さな窓（class=UAC_InputIndicatorOverlayWnd）を指すことがある（落とし穴 B10）。
+        プロセスの最上位の窓から IME の窓を除き、-Title があれば名前が一致する窓を、無ければいちばん大きい窓を返す
+    #>
+    param(
+        [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
+        [string]$Title,
+        [int]$TimeoutSec = 30
+    )
+    $byProcess = [System.Windows.Automation.PropertyCondition]::new($script:A::ProcessIdProperty, $Process.Id)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        $windows = @($script:A::RootElement.FindAll($script:Scope::Children, $byProcess) | Where-Object {
+            $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Window' -and
+            $_.Current.ClassName -notmatch '^UAC[ _]Input' -and
+            (-not $Title -or $_.Current.Name -eq $Title)
+        })
+        if ($windows.Count -gt 0) {
+            return $windows | Sort-Object -Descending {
+                $r = $_.Current.BoundingRectangle
+                if ($r.IsEmpty) { 0 } else { $r.Width * $r.Height }
+            } | Select-Object -First 1
+        }
+        Start-Sleep -Milliseconds 300
+    } while ((Get-Date) -lt $deadline)
+    throw "${TimeoutSec} 秒たってもアプリの窓が見つかりませんでした（Title=$Title）"
 }
 
 function Find-UiElement {
