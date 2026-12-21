@@ -12,10 +12,17 @@ const TITLE = 'アドミーさん'
 const TICK_MS = 5 * 60 * 1000
 const REFRESH_MS = 60 * 1000
 const EVENTS_SHOWN = 5
+// 監視中の畳んだ行を、最初に何件まで出すか
+const ROWS_SHOWN = 8
+// この時間内に変化を知らせた監視は、畳まずに大きいカードで出す
+const RECENT_EVENT_MS = 24 * 60 * 60 * 1000
 
 // 形を変えたら shape の札を変える（読み直しをまたいで残る古い値を受け取らないため）
 const view = atom({ plugin: 'admy', key: 'view' } as const, null, { shape: 'view-2' })
 const tick = atom({ plugin: 'admy', key: 'tick' } as const, null, { shape: 'tick-2' })
+// 開いて見ている監視のタスク ID と、「ほか n 件」を開いたか
+const expanded = atom({ plugin: 'admy', key: 'expanded' } as const, [] as string[], { shape: 'expanded-1' })
+const showAll = atom({ plugin: 'admy', key: 'showAll' } as const, false, { shape: 'showAll-1' })
 
 // 監視スクリプトを同時に2つ動かさない（モジュールの読み直しで最初からになる）
 let running = false
@@ -33,7 +40,7 @@ type Task = {
   watch?: Watch
 }
 
-type WatchState = Record<string, { last_checked_at?: string | null; last_result?: string | null; last_error?: string | null }>
+type WatchState = Record<string, { last_checked_at?: string | null; last_result?: string | null; last_error?: string | null; last_event_at?: string | null }>
 
 type WatchEvent = {
   at: string
@@ -91,6 +98,9 @@ const cut = (s: string | null | undefined, n: number) => {
   return t.length > n ? `${t.slice(0, n)}…` : t
 }
 
+// 「C:\...\admy-e2e-flag.txt」のようなパスを、ファイル名だけにする
+export const shortPaths = (s: string) => s.replace(/[A-Za-z]:\\[^\s]*\\([^\\\s]+)/g, '$1')
+
 const today = () => {
   const d = new Date()
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`
@@ -131,6 +141,7 @@ export function toCards(tasks: Task[], ws: WatchState, now: number): Card[] {
       lastCheckedAt: s?.last_checked_at ?? null,
       lastResult: s?.last_result ?? null,
       lastError: s?.last_error ?? null,
+      lastEventAt: s?.last_event_at ?? null,
     })
   }
   return cards.sort((a, b) => order[a.kind] - order[b.kind])
@@ -272,7 +283,12 @@ export const register: Register = on => {
     const { Box, Text, Button, Link, Progress } = $.ui.resolve(e)
     const v = await read($, view)
     const t = await read($, tick)
+    const open = await read($, expanded)
+    const all = await read($, showAll)
     const now = Date.now()
+
+    const toggle = (id: string) =>
+      update($, expanded, list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]))
 
     const tone: Record<CardKind, 'warning' | 'error' | 'suggestion' | 'subtle'> = {
       decision: 'warning',
@@ -281,17 +297,42 @@ export const register: Register = on => {
       wait: 'subtle',
     }
 
+    // 大きいカードで出すもの: 判断待ち・期限切れ・監視のエラー・直近に変化を知らせた監視・開いたもの
+    const isLoud = (c: Card) =>
+      c.kind === 'decision' ||
+      c.kind === 'overdue' ||
+      !!c.lastError ||
+      (!!c.lastEventAt && now - Date.parse(c.lastEventAt) < RECENT_EVENT_MS)
+
+    const actions = (c: Card) => (
+      <Box gap="sm" alignItems="center" flexWrap="wrap">
+        <Text size="caption" dimColor>
+          {c.id}
+        </Text>
+        {c.url && <Link href={c.url} label="開く" />}
+        {c.watchType && <Button key={`check-${c.id}`} label="確認" onPress={() => runWatch($, c.id)} />}
+        {open.includes(c.id) && <Button key={`close-${c.id}`} label="畳む" onPress={() => toggle(c.id)} />}
+      </Box>
+    )
+
     const card = (c: Card) => (
-      <Box key={c.id} flexDirection="column" gap="xs" borderStyle="round" borderColor={tone[c.kind]} paddingX="sm" paddingY="xs">
+      <Box key={c.id} flexDirection="column" gap="xs" borderStyle="round" borderColor={c.lastError ? 'error' : tone[c.kind]} paddingX="sm" paddingY="xs">
         <Text weight="semibold">{cut(c.title, 70)}</Text>
         {c.kind === 'decision' && <Text color="warning">判断してほしいこと: {cut(c.notes, 120) || '台帳の notes を参照'}</Text>}
         {c.kind === 'overdue' && <Text color="error">期限 {stamp(c.dueAt)} を過ぎています（{c.status}）</Text>}
+        {c.lastEventAt && now - Date.parse(c.lastEventAt) < RECENT_EVENT_MS && (
+          <Text color="suggestion">変化あり（{ago(c.lastEventAt, now)}）</Text>
+        )}
         {c.watchType && (
           <Text size="footnote" dimColor>
             {WATCH_LABEL[c.watchType] ?? c.watchType} ・ 前回 {ago(c.lastCheckedAt, now)} ・ {cut(c.lastResult, 50) || '未確認'}
           </Text>
         )}
-        {c.lastError && <Text size="footnote" color="error">監視のエラー: {cut(c.lastError, 120)}</Text>}
+        {c.lastError && (
+          <Text size="footnote" color="error">
+            監視のエラー: {cut(c.lastError, 120)}
+          </Text>
+        )}
         {!c.watchType && c.kind === 'wait' && (
           <Text size="footnote" dimColor>
             次回確認 {stamp(c.nextCheckAt)}（30分ごとの見回りで確認）
@@ -302,29 +343,22 @@ export const register: Register = on => {
             待っているもの: {cut(c.waitingFor, 90)}
           </Text>
         )}
-        <Box gap="sm" alignItems="center">
-          <Text size="caption" dimColor>
-            {c.id}
-          </Text>
-          {c.url && <Link href={c.url} label="GitHub で開く" />}
-          {c.watchType && <Button key={`check-${c.id}`} label="このタスクを今すぐ確認" onPress={() => runWatch($, c.id)} />}
-        </Box>
+        {actions(c)}
       </Box>
     )
 
-    const section = (heading: string, kind: CardKind, color: 'warning' | 'error' | 'text') => {
-      const list = v?.cards.filter(c => c.kind === kind) ?? []
-      if (list.length === 0 && (kind === 'decision' || kind === 'overdue')) return null
-      return (
-        <Box key={`sec-${kind}`} flexDirection="column" gap="xs">
-          <Text weight="bold" color={color}>
-            {heading}（{list.length}）
-          </Text>
-          {list.length === 0 && <Text dimColor>なし</Text>}
-          {list.map(card)}
-        </Box>
-      )
-    }
+    // 畳んだ1行: 押すと開く
+    const row = (c: Card) => (
+      <Button key={`row-${c.id}`} plain onPress={() => toggle(c.id)}>
+        {cut(c.title, 34)} <Text dimColor>{ago(c.lastCheckedAt, now)} ・ {c.watchType ? '変化なし' : `次回 ${stamp(c.nextCheckAt)}`}</Text>
+      </Button>
+    )
+
+    const cards = v?.cards ?? []
+    const loud = cards.filter(c => isLoud(c) || open.includes(c.id))
+    const quiet = cards.filter(c => !isLoud(c) && !open.includes(c.id))
+    const shown = all ? quiet : quiet.slice(0, ROWS_SHOWN)
+    const hidden = quiet.length - shown.length
 
     const u = v?.usage
     return (
@@ -338,23 +372,33 @@ export const register: Register = on => {
         {t?.error && <Text color="error">{t.error}</Text>}
         {v?.error && <Text color="error">{v.error}</Text>}
         {v === null && <Text dimColor>台帳を読み込み中…</Text>}
-        {v !== null && section('判断待ち', 'decision', 'warning')}
-        {v !== null && section('期限切れ', 'overdue', 'error')}
-        {v !== null && section('監視中', 'watch', 'text')}
-        {v !== null && section('その他の待ち', 'wait', 'text')}
-        {v !== null && (
+        {v !== null && cards.length === 0 && <Text dimColor>待っているタスクはありません</Text>}
+        {loud.length > 0 && (
+          <Box flexDirection="column" gap="xs">
+            <Text weight="bold">見てほしいもの（{loud.length}）</Text>
+            {loud.map(card)}
+          </Box>
+        )}
+        {quiet.length > 0 && (
+          <Box flexDirection="column" gap="xs">
+            <Text weight="bold">
+              監視・待ち（{quiet.length}）<Text dimColor size="footnote">押すと詳しく</Text>
+            </Text>
+            {shown.map(row)}
+            {hidden > 0 && <Button key="more" label={`ほか ${hidden} 件を表示`} onPress={() => update($, showAll, () => true)} />}
+            {all && quiet.length > ROWS_SHOWN && (
+              <Button key="less" label="先頭だけにする" onPress={() => update($, showAll, () => false)} />
+            )}
+          </Box>
+        )}
+        {v !== null && v.events.length > 0 && (
           <Box flexDirection="column" gap="xs">
             <Text weight="bold">最近の出来事</Text>
-            {v.events.length === 0 && <Text dimColor>まだありません</Text>}
             {v.events.map(ev => (
-              <Box key={`ev-${ev.at}-${ev.taskId ?? ev.kind}`} flexDirection="column">
-                <Text size="footnote">
-                  {stamp(ev.at)} [{KIND_LABEL[ev.kind] ?? ev.kind}] {cut(ev.title, 40)}
-                </Text>
-                <Text size="footnote" dimColor>
-                  {cut(ev.summary, 100)}
-                </Text>
-              </Box>
+              <Text key={`ev-${ev.at}-${ev.taskId ?? ev.kind}`} size="footnote">
+                {stamp(ev.at)} [{KIND_LABEL[ev.kind] ?? ev.kind}] {cut(shortPaths(ev.title ?? ev.summary), 26)}
+                <Text dimColor> {cut(shortPaths(ev.summary), 40)}</Text>
+              </Text>
             ))}
           </Box>
         )}

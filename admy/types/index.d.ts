@@ -14,6 +14,7 @@ export type Card = {
   lastCheckedAt: string | null
   lastResult: string | null
   lastError: string | null
+  lastEventAt: string | null
 }
 
 export type EventRow = { at: string; kind: string; taskId: string | null; title: string | null; summary: string }
@@ -37,6 +38,11 @@ export type Tick = {
 
 declare module 'claude-code' {
   interface PluginState {
-    admy: { view: Shaped<LedgerView | null>; tick: Shaped<Tick | null> }
+    admy: {
+      view: Shaped<LedgerView | null>
+      tick: Shaped<Tick | null>
+      expanded: Shaped<string[]>
+      showAll: Shaped<boolean>
+    }
   }
 }

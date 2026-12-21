@@ -26,7 +26,7 @@ const ledger = {
 }
 const watchState = { 'task-1': { last_checked_at: iso(3 * 60000), last_result: '新しいコメントなし', last_error: null } }
 const events =
-  JSON.stringify({ at: iso(600000), kind: 'change', task_id: 'task-9', title: '前のタスク', summary: 'ファイルができた' }) + '\n'
+  JSON.stringify({ at: iso(600000), kind: 'change', task_id: 'task-9', title: '前のタスク', summary: 'ファイルができた: C:\\Users\\tester\\work\\flag.txt' }) + '\n'
 const files: Record<string, string> = {
   [`${ROOT}\\tasks.json`]: JSON.stringify(ledger),
   [`${ROOT}\\state\\watch-state.json`]: JSON.stringify(watchState),
@@ -51,8 +51,14 @@ const PANE = {
 
 type Recorded = { argv: string[][]; prompts: string[] }
 
-async function start($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], stdout = '') {
+async function start(
+  $: Parameters<Parameters<typeof test>[1]>[0],
+  on: Parameters<Parameters<typeof test>[1]>[1],
+  stdout = '',
+  tasks: unknown[] = ledger.tasks,
+) {
   const rec: Recorded = { argv: [], prompts: [] }
+  const fs: Record<string, string> = { ...files, [`${ROOT}\\tasks.json`]: JSON.stringify({ version: 1, tasks }) }
   mock.clock(on)
   on('session.cwd', () => ({ value: ROOT }))
   on('command.register', () => ({ value: { command: 'admy' } }))
@@ -60,12 +66,12 @@ async function start($: Parameters<Parameters<typeof test>[1]>[0], on: Parameter
   on('ui.status', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('fs.read', (_, e) => {
-    const text = files[e.path]
+    const text = fs[e.path]
     if (text === undefined) throw new Error(`no file: ${e.path}`)
     return { value: text }
   })
   on('fs.stat', (_, e) => {
-    const text = files[e.path]
+    const text = fs[e.path]
     if (text === undefined) throw new Error(`no file: ${e.path}`)
     return { value: { size: new TextEncoder().encode(text).length } }
   })
@@ -81,22 +87,55 @@ async function start($: Parameters<Parameters<typeof test>[1]>[0], on: Parameter
   return rec
 }
 
-test('カード・最近の出来事・AI 判定の費用を、どの画面でも出す', async ($, on) => {
+test('見てほしいものは大きいカード、変化の無い監視は畳んだ1行で、どの画面でも出す', async ($, on) => {
   await start($, on)
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /判断してほしいこと: A案かB案/ }))?.text).toContain('A案かB案')
-    expect((await ui.find({ type: 'Text', text: /GitHub コメント ・ 前回 3分前/ }))?.text).toContain('新しいコメントなし')
     expect((await ui.find({ type: 'Text', text: /期限 .* を過ぎています/ }))?.text).toContain('waiting_until')
-    expect((await ui.find({ type: 'Text', text: /\[変化\] 前のタスク/ }))?.text).toContain('前のタスク')
+    // 変化の無い監視は畳まれていて、詳しい行は出ていない
+    expect(await ui.find({ type: 'Text', text: /GitHub コメント ・ 前回/ })).toBeUndefined()
+    expect(JSON.stringify(await ui.find({ type: 'Button', key: 'row-task-1' }))).toContain('3分前 ・ 変化なし')
+    // 出来事のパスはファイル名だけ
+    const ev = JSON.stringify(await ui.find({ text: /\[変化\] 前のタスク/ }))
+    expect(ev).toContain('flag.txt')
+    expect(ev).not.toContain('tester')
     expect(await ui.find({ type: 'Text', text: /終わったもの/ })).toBeUndefined()
-    expect(await ui.find({ type: 'Link' }), 'Link').toBeDefined()
     const bar = await ui.find({ type: 'Progress' })
     const label = await ui.find({ text: /AI 判定の今日の費用/ })
     expect(bar ?? label, `Progress（${surface}）`).toBeDefined()
     expect(JSON.stringify(bar ?? label)).toContain('0.012 / 1.00 USD')
     await ui.unmount()
   }
+})
+
+test('畳んだ行を押すと開き、リンクと確認ボタンが出る', async ($, on) => {
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'row-task-1' })
+  expect((await ui.find({ type: 'Text', text: /GitHub コメント ・ 前回 3分前/ }))?.text).toContain('新しいコメントなし')
+  expect(await ui.find({ type: 'Link' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'check-task-1' })).toBeDefined()
+  await ui.press({ key: 'close-task-1' })
+  expect(await ui.find({ type: 'Text', text: /GitHub コメント ・ 前回/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('監視が9件以上なら先頭8件だけを出し、「ほか n 件」で残りを出す', async ($, on) => {
+  const many = Array.from({ length: 11 }, (_, i) => ({
+    id: `task-w${i}`,
+    title: `監視 ${i}`,
+    status: 'waiting_external',
+    watch: { type: 'file', path: 'x', condition: 'exists' },
+  }))
+  await start($, on, '', many)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'row-task-w7' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'row-task-w8' })).toBeUndefined()
+  expect(JSON.stringify(await ui.find({ type: 'Button', key: 'more' }))).toContain('ほか 3 件')
+  await ui.press({ key: 'more' })
+  expect(await ui.find({ type: 'Button', key: 'row-task-w10' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('タスクのボタンは、そのタスクだけを確かめ、出来事があればセッションに知らせる', async ($, on) => {
@@ -112,6 +151,7 @@ test('タスクのボタンは、そのタスクだけを確かめ、出来事�
   })
   const rec = await start($, on, ev + '\n')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'row-task-1' })
   await ui.press({ key: 'check-task-1' })
   expect(rec.argv.length).toBe(1)
   expect(rec.argv[0]).toContain('-TaskId')
