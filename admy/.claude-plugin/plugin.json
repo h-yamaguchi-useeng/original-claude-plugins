@@ -1,0 +1,10 @@
+{
+  "name": "admy",
+  "version": "0.1.0",
+  "description": "アドミーさん（ローカル常駐タスク管理者）。外部の結果待ちを台帳に監視として登録するスキルと、アドミーさんのセッションで監視を5分ごとに動かし、変化があったときだけ知らせる mod・台帳パネル。",
+  "author": {
+    "name": "h-yamaguchi",
+    "email": "h-yamaguchi@use-eng.co.jp"
+  },
+  "types": "./types/index.d.ts"
+}
