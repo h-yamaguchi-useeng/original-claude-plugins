@@ -161,3 +161,23 @@ test('タスクのボタンは、そのタスクだけを確かめ、出来事�
   expect(rec.prompts[0]).toContain('task-1')
   await ui.unmount()
 })
+
+test('判断待ちのカードで「完了にする」を押すと、アドミーさんに完了の確認を頼む。「まだ」で質問を引っ込める', async ($, on) => {
+  const rec = await start($, on)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /済んだら完了にしますか/ }))?.text).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'done-task-2' })).toBeDefined()
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'later-task-2' })
+  expect(await ui.find({ type: 'Text', text: /済んだら完了にしますか/ })).toBeUndefined()
+  // 引っ込めたあとも、アクションの行から完了にできる
+  await ui.press({ key: 'done-task-2' })
+  expect(rec.prompts.length).toBe(1)
+  expect(rec.prompts[0]).toContain('【アドミーさんへの依頼】')
+  expect(rec.prompts[0]).toContain('task-2')
+  expect(await ui.find({ type: 'Text', text: /完了の確認をアドミーさんに頼みました/ })).toBeDefined()
+  await ui.unmount()
+})

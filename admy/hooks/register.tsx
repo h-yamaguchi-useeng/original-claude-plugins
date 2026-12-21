@@ -23,6 +23,9 @@ const tick = atom({ plugin: 'admy', key: 'tick' } as const, null, { shape: 'tick
 // 開いて見ている監視のタスク ID と、「ほか n 件」を開いたか
 const expanded = atom({ plugin: 'admy', key: 'expanded' } as const, [] as string[], { shape: 'expanded-1' })
 const showAll = atom({ plugin: 'admy', key: 'showAll' } as const, false, { shape: 'showAll-1' })
+// 判断待ちで「まだ」を押したタスクと、「完了にする」を依頼したタスク
+const dismissed = atom({ plugin: 'admy', key: 'dismissed' } as const, [] as string[], { shape: 'dismissed-1' })
+const requested = atom({ plugin: 'admy', key: 'requested' } as const, [] as string[], { shape: 'requested-1' })
 
 // 監視スクリプトを同時に2つ動かさない（モジュールの読み直しで最初からになる）
 let running = false
@@ -57,6 +60,7 @@ const WAITING = ['waiting_external', 'waiting_until', 'blocked']
 
 const KIND_LABEL: Record<string, string> = {
   change: '変化',
+  closed: '閉じられた',
   expired: '期限切れ',
   check_failed: '監視の失敗',
   budget: 'AI 判定の上限',
@@ -275,7 +279,11 @@ export const register: Register = on => {
   // 台帳を書き換えたターンのあとに、パネルを読み直す
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    if (await isAdmySession($)) await refreshView($)
+    if (await isAdmySession($)) {
+      // 「完了にする」の依頼は、そのターンで処理された。完了にならなかったタスクには、またボタンを出す
+      await update($, requested, () => [])
+      await refreshView($)
+    }
     return result
   })
 
@@ -285,10 +293,29 @@ export const register: Register = on => {
     const t = await read($, tick)
     const open = await read($, expanded)
     const all = await read($, showAll)
+    const later = await read($, dismissed)
+    const asked = await read($, requested)
     const now = Date.now()
 
     const toggle = (id: string) =>
       update($, expanded, list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]))
+
+    const askDone = async (c: Card) => {
+      await update($, requested, list => (list.includes(c.id) ? list : [...list, c.id]))
+      void $.prompt
+        .submit({
+          text: `【アドミーさんへの依頼】パネルの「完了にする」が押されました: ${c.id}「${c.title}」。CLAUDE.md の「完了にする依頼を受けたとき」の手順で処理してください。`,
+        })
+        .catch(() => undefined)
+    }
+    const doneButton = (c: Card, label: string) =>
+      asked.includes(c.id) ? (
+        <Text size="footnote" dimColor>
+          完了の確認をアドミーさんに頼みました
+        </Text>
+      ) : (
+        <Button key={`done-${c.id}`} label={label} onPress={() => askDone(c)} />
+      )
 
     const tone: Record<CardKind, 'warning' | 'error' | 'suggestion' | 'subtle'> = {
       decision: 'warning',
@@ -311,6 +338,7 @@ export const register: Register = on => {
         </Text>
         {c.url && <Link href={c.url} label="開く" />}
         {c.watchType && <Button key={`check-${c.id}`} label="確認" onPress={() => runWatch($, c.id)} />}
+        {(c.kind !== 'decision' || later.includes(c.id)) && doneButton(c, '完了')}
         {open.includes(c.id) && <Button key={`close-${c.id}`} label="畳む" onPress={() => toggle(c.id)} />}
       </Box>
     )
@@ -319,6 +347,15 @@ export const register: Register = on => {
       <Box key={c.id} flexDirection="column" gap="xs" borderStyle="round" borderColor={c.lastError ? 'error' : tone[c.kind]} paddingX="sm" paddingY="xs">
         <Text weight="semibold">{cut(c.title, 70)}</Text>
         {c.kind === 'decision' && <Text color="warning">判断してほしいこと: {cut(c.notes, 120) || '台帳の notes を参照'}</Text>}
+        {c.kind === 'decision' && !later.includes(c.id) && (
+          <Box gap="sm" alignItems="center" flexWrap="wrap">
+            <Text size="footnote">{c.url ? '閉じれば自動で完了になります。先に完了にしますか？' : '済んだら完了にしますか？'}</Text>
+            {doneButton(c, '完了にする')}
+            {!asked.includes(c.id) && (
+              <Button key={`later-${c.id}`} label="まだ" onPress={() => update($, dismissed, list => [...list, c.id])} />
+            )}
+          </Box>
+        )}
         {c.kind === 'overdue' && <Text color="error">期限 {stamp(c.dueAt)} を過ぎています（{c.status}）</Text>}
         {c.lastEventAt && now - Date.parse(c.lastEventAt) < RECENT_EVENT_MS && (
           <Text color="suggestion">変化あり（{ago(c.lastEventAt, now)}）</Text>

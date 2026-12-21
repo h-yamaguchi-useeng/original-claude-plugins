@@ -43,6 +43,8 @@ declare module 'claude-code' {
       tick: Shaped<Tick | null>
       expanded: Shaped<string[]>
       showAll: Shaped<boolean>
+      dismissed: Shaped<string[]>
+      requested: Shaped<string[]>
     }
   }
 }
