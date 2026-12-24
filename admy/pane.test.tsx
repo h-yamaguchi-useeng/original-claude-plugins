@@ -57,6 +57,7 @@ async function start(
   stdout = '',
   tasks: unknown[] = ledger.tasks,
   inbox = { stdout: '', exitCode: 0 },
+  mail = { stdout: '', exitCode: 0 },
 ) {
   const rec: Recorded = { argv: [], prompts: [] }
   const fs: Record<string, string> = { ...files, [`${ROOT}\\tasks.json`]: JSON.stringify({ version: 1, tasks }) }
@@ -79,7 +80,8 @@ async function start(
   on('process.run', (_, e) => {
     rec.argv.push([...e.argv])
     const isInbox = e.argv.some(a => a.endsWith('check-github-inbox.ps1'))
-    const out = isInbox ? inbox : { stdout, exitCode: 0 }
+    const isMail = e.argv.some(a => a.endsWith('check-mail.ps1'))
+    const out = isInbox ? inbox : isMail ? mail : { stdout, exitCode: 0 }
     return { value: { ...out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', (_, e) => {
@@ -180,11 +182,31 @@ test('「すべて確認」は GitHub の新しい依頼も確かめ、出来事
   const rec = await start($, on, watchEv + '\n', ledger.tasks, { stdout: inboxEv + '\n', exitCode: 0 })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'run' })
-  expect(rec.argv.length).toBe(2)
+  expect(rec.argv.length).toBe(3)
   expect(rec.prompts.length).toBe(1)
   expect(rec.prompts[0]).toContain('2 件の出来事')
   expect(rec.prompts[0]).toContain('#456 新しく割り当てられた件')
   expect(rec.prompts[0]).toContain('GitHub の新しい依頼の知らせを受けたとき')
+  await ui.unmount()
+})
+
+test('「すべて確認」はメールも確かめ、メールを1通1行のまま知らせる', async ($, on) => {
+  const mailEv = JSON.stringify({
+    at: iso(0),
+    kind: 'mail',
+    task_id: null,
+    title: '仕事用のメール',
+    summary: '対応か確認が要るメールが 1 件',
+    evidence: '[要対応] 1通目の件名\n知らせなかったメール（1 件）:\n営業 2通目の件名',
+    url: '',
+    origin_session: null,
+  })
+  const rec = await start($, on, '', ledger.tasks, { stdout: '', exitCode: 0 }, { stdout: mailEv + '\n', exitCode: 0 })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'run' })
+  expect(rec.prompts.length).toBe(1)
+  expect(rec.prompts[0]).toContain('メールの知らせを受けたとき')
+  expect(rec.prompts[0]).toContain('    [要対応] 1通目の件名\n    知らせなかったメール（1 件）:\n    営業 2通目の件名')
   await ui.unmount()
 })
 
