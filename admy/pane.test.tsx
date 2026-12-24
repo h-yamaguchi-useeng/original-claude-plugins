@@ -56,6 +56,7 @@ async function start(
   on: Parameters<Parameters<typeof test>[1]>[1],
   stdout = '',
   tasks: unknown[] = ledger.tasks,
+  inbox = { stdout: '', exitCode: 0 },
 ) {
   const rec: Recorded = { argv: [], prompts: [] }
   const fs: Record<string, string> = { ...files, [`${ROOT}\\tasks.json`]: JSON.stringify({ version: 1, tasks }) }
@@ -77,7 +78,9 @@ async function start(
   })
   on('process.run', (_, e) => {
     rec.argv.push([...e.argv])
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const isInbox = e.argv.some(a => a.endsWith('check-github-inbox.ps1'))
+    const out = isInbox ? inbox : { stdout, exitCode: 0 }
+    return { value: { ...out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', (_, e) => {
     rec.prompts.push(e.text)
@@ -159,6 +162,39 @@ test('タスクのボタンは、そのタスクだけを確かめ、出来事�
   expect(rec.prompts.length).toBe(1)
   expect(rec.prompts[0]).toContain('【アドミーさんへの知らせ】')
   expect(rec.prompts[0]).toContain('task-1')
+  await ui.unmount()
+})
+
+test('「すべて確認」は GitHub の新しい依頼も確かめ、出来事をまとめて1回で知らせる', async ($, on) => {
+  const watchEv = JSON.stringify({ at: iso(0), kind: 'change', task_id: 'task-1', title: '#123 担当者の返答待ち', summary: '新しいコメント', evidence: '', url: '', origin_session: null })
+  const inboxEv = JSON.stringify({
+    at: iso(0),
+    kind: 'inbox',
+    task_id: null,
+    title: '#456 新しく割り当てられた件',
+    summary: 'owner/repo #456 で割り当て（their-login）',
+    evidence: '',
+    url: 'https://github.com/owner/repo/issues/456',
+    origin_session: null,
+  })
+  const rec = await start($, on, watchEv + '\n', ledger.tasks, { stdout: inboxEv + '\n', exitCode: 0 })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'run' })
+  expect(rec.argv.length).toBe(2)
+  expect(rec.prompts.length).toBe(1)
+  expect(rec.prompts[0]).toContain('2 件の出来事')
+  expect(rec.prompts[0]).toContain('#456 新しく割り当てられた件')
+  expect(rec.prompts[0]).toContain('GitHub の新しい依頼の知らせを受けたとき')
+  await ui.unmount()
+})
+
+test('GitHub の依頼の確認が失敗しても、監視の出来事は知らせ、パネルにエラーを出す', async ($, on) => {
+  const ev = JSON.stringify({ at: iso(0), kind: 'change', task_id: 'task-1', title: 't', summary: '新しいコメント', evidence: '', url: '', origin_session: null })
+  const rec = await start($, on, ev + '\n', ledger.tasks, { stdout: '', exitCode: 1 })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'run' })
+  expect(rec.prompts.length).toBe(1)
+  expect((await ui.find({ type: 'Text', text: /check-github-inbox\.ps1 が終了コード 1/ }))?.text).toBeDefined()
   await ui.unmount()
 })
 
