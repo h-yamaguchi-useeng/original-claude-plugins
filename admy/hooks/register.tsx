@@ -49,12 +49,17 @@ export const originOf = (t: Task): string | null => (t.origin_session && SESSION
 // Claude デスクトップアプリが受け付ける、セッションを開くリンク（タスクバーの「Continue Last Claude Code Session」と同じ形）
 export const sessionLink = (id: string) => `claude://code/continue?session=${encodeURIComponent(id)}`
 
-// リンクを Windows に開かせる。シェルを通さず、URL を1つの引数で渡す（explorer.exe は成功しても終了コード 1 を返す）
+// リンクを Windows に開かせる（PowerShell の Start-Process。explorer.exe に渡す形では開かなかった）。
+// URL は sessionLink が SESSION_ID で確かめた ID だけから作るので、引用符の中にそのまま入れてよい
 async function openLink($: EngineInterface, url: string): Promise<void> {
+  const fail = (why: string) => $.ui.toast(`元のセッションを開けませんでした（${cut(why, 120)}）。サイドバーから開いてください`)
   try {
-    await $.process.run(['C:\\Windows\\explorer.exe', url], { timeoutMs: 15 * 1000 })
-  } catch {
-    $.ui.toast('元のセッションを開けませんでした。サイドバーから開いてください')
+    const r = await $.process.run([PWSH, '-NoProfile', '-NonInteractive', '-Command', `Start-Process '${url.replace(/'/g, "''")}'`], {
+      timeoutMs: 15 * 1000,
+    })
+    if (r.exitCode !== 0) fail(r.stderr || `終了コード ${r.exitCode}`)
+  } catch (err) {
+    fail(String(err))
   }
 }
 

@@ -239,10 +239,10 @@ test('登録元のセッションがあるカードだけに、「元のセッ�
   await ui.press({ key: 'row-task-1' })
   expect(await ui.find({ type: 'Button', key: 'origin-task-1' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'origin-task-5' })).toBeUndefined()
-  // 押すと、セッションを開くリンクを explorer.exe に1つの引数で渡す
+  // 押すと、セッションを開くリンクを PowerShell の Start-Process で開く
   await ui.press({ key: 'origin-task-2' })
   expect(rec.argv.length).toBe(1)
-  expect(rec.argv[0]).toEqual(['C:\\Windows\\explorer.exe', 'claude://code/continue?session=local_8eab249c-0959-4bcb-823d-0bb0b2a41fc8'])
+  expect(rec.argv[0].at(-1)).toBe("Start-Process 'claude://code/continue?session=local_8eab249c-0959-4bcb-823d-0bb0b2a41fc8'")
   // アドミーさんには何も送らない
   expect(rec.prompts.length).toBe(0)
   await ui.unmount()
