@@ -47,7 +47,6 @@ declare module 'claude-code' {
       showAll: Shaped<boolean>
       dismissed: Shaped<string[]>
       requested: Shaped<string[]>
-      opening: Shaped<string[]>
     }
   }
 }

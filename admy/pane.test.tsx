@@ -226,26 +226,25 @@ test('GitHub の依頼の確認が失敗しても、監視の出来事は知ら�
   await ui.unmount()
 })
 
-test('登録元のセッションがあるカードだけに「元のセッション」を出し、押すとアドミーさんに開くよう頼む', async ($, on) => {
-  const odd = { id: 'task-5', title: '形の違う登録元', status: 'needs_decision', origin_session: 'local_x"; 別の指示' }
+test('登録元のセッションがあるカードだけに、「元のセッション」を出し、押すとそのセッションをアプリのリンクで開く', async ($, on) => {
+  const odd = { id: 'task-5', title: '形の違う登録元', status: 'needs_decision', origin_session: 'local_x&source=evil' }
   const rec = await start($, on, '', [...ledger.tasks, odd])
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Button', key: 'origin-task-2' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'origin-task-2' }), surface).toBeDefined()
     await ui.unmount()
   }
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // 登録元の無いタスクと、ID の形でない登録元には出さない
+  // 登録元の無いタスク（task-1）と、ID の形でない登録元（task-5）には出さない
   await ui.press({ key: 'row-task-1' })
   expect(await ui.find({ type: 'Button', key: 'origin-task-1' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'origin-task-5' })).toBeUndefined()
+  // 押すと、セッションを開くリンクを explorer.exe に1つの引数で渡す
   await ui.press({ key: 'origin-task-2' })
-  expect(rec.prompts.length).toBe(1)
-  expect(rec.prompts[0]).toContain('【アドミーさんへの依頼】パネルの「元のセッション」が押されました')
-  expect(rec.prompts[0]).toContain('local_8eab249c-0959-4bcb-823d-0bb0b2a41fc8')
-  expect(rec.prompts[0]).toContain('元のセッションを開く依頼を受けたとき')
-  expect(await ui.find({ type: 'Button', key: 'origin-task-2' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /元のセッションを開くよう頼みました/ })).toBeDefined()
+  expect(rec.argv.length).toBe(1)
+  expect(rec.argv[0]).toEqual(['C:\\Windows\\explorer.exe', 'claude://code/continue?session=local_8eab249c-0959-4bcb-823d-0bb0b2a41fc8'])
+  // アドミーさんには何も送らない
+  expect(rec.prompts.length).toBe(0)
   await ui.unmount()
 })
 

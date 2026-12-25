@@ -26,9 +26,6 @@ const showAll = atom({ plugin: 'admy', key: 'showAll' } as const, false, { shape
 // 判断待ちで「まだ」を押したタスクと、「完了にする」を依頼したタスク
 const dismissed = atom({ plugin: 'admy', key: 'dismissed' } as const, [] as string[], { shape: 'dismissed-1' })
 const requested = atom({ plugin: 'admy', key: 'requested' } as const, [] as string[], { shape: 'requested-1' })
-// 「元のセッション」を開くよう頼んだタスク（そのターンが終わるまで、ボタンの代わりに印を出す）
-const opening = atom({ plugin: 'admy', key: 'opening' } as const, [] as string[], { shape: 'opening-1' })
-
 // 監視スクリプトを同時に2つ動かさない（モジュールの読み直しで最初からになる）
 let running = false
 
@@ -46,9 +43,20 @@ type Task = {
   origin_session?: string | null
 }
 
-// 登録元のセッションの ID として受け付ける形（台帳に書かれた値をそのまま依頼文に入れないため）
+// 登録元のセッションの ID として受け付ける形（台帳に書かれた値をそのままリンクに入れないため）
 const SESSION_ID = /^local_[0-9a-f-]{36}$/i
 export const originOf = (t: Task): string | null => (t.origin_session && SESSION_ID.test(t.origin_session) ? t.origin_session : null)
+// Claude デスクトップアプリが受け付ける、セッションを開くリンク（タスクバーの「Continue Last Claude Code Session」と同じ形）
+export const sessionLink = (id: string) => `claude://code/continue?session=${encodeURIComponent(id)}`
+
+// リンクを Windows に開かせる。シェルを通さず、URL を1つの引数で渡す（explorer.exe は成功しても終了コード 1 を返す）
+async function openLink($: EngineInterface, url: string): Promise<void> {
+  try {
+    await $.process.run(['C:\\Windows\\explorer.exe', url], { timeoutMs: 15 * 1000 })
+  } catch {
+    $.ui.toast('元のセッションを開けませんでした。サイドバーから開いてください')
+  }
+}
 
 type WatchState = Record<string, { last_checked_at?: string | null; last_result?: string | null; last_error?: string | null; last_event_at?: string | null }>
 
@@ -308,7 +316,6 @@ export const register: Register = on => {
     if (await isAdmySession($)) {
       // 「完了にする」の依頼は、そのターンで処理された。完了にならなかったタスクには、またボタンを出す
       await update($, requested, () => [])
-      await update($, opening, () => [])
       await refreshView($)
     }
     return result
@@ -322,26 +329,14 @@ export const register: Register = on => {
     const all = await read($, showAll)
     const later = await read($, dismissed)
     const asked = await read($, requested)
-    const opened = await read($, opening)
     const now = Date.now()
 
-    const askOpen = async (c: Card) => {
-      if (!c.originSession) return
-      await update($, opening, list => (list.includes(c.id) ? list : [...list, c.id]))
-      void $.prompt
-        .submit({
-          text: `【アドミーさんへの依頼】パネルの「元のセッション」が押されました: ${c.id}「${c.title}」の登録元のセッション ${c.originSession}。CLAUDE.md の「元のセッションを開く依頼を受けたとき」の手順で処理してください。`,
-        })
-        .catch(() => undefined)
-    }
-    const originButton = (c: Card) =>
-      !c.originSession ? null : opened.includes(c.id) ? (
-        <Text size="footnote" dimColor>
-          元のセッションを開くよう頼みました
-        </Text>
-      ) : (
-        <Button key={`origin-${c.id}`} label="元のセッション" onPress={() => askOpen(c)} />
-      )
+    // 登録元のセッションを、デスクトップアプリのリンクで開く（メインの画面がそのセッションに切り替わる）。
+    // パネルの Link は https: しか押せる形で出ないので、ボタンから Windows にリンクを開かせる（Claude のターンは使わない）
+    const originLink = (c: Card) =>
+      c.originSession ? (
+        <Button key={`origin-${c.id}`} label="元のセッション" onPress={() => openLink($, sessionLink(c.originSession as string))} />
+      ) : null
 
     const toggle = (id: string) =>
       update($, expanded, list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]))
@@ -383,7 +378,7 @@ export const register: Register = on => {
           {c.id}
         </Text>
         {c.url && <Link href={c.url} label="開く" />}
-        {originButton(c)}
+        {originLink(c)}
         {c.watchType && <Button key={`check-${c.id}`} label="確認" onPress={() => runWatch($, c.id)} />}
         {(c.kind !== 'decision' || later.includes(c.id)) && doneButton(c, '完了')}
         {open.includes(c.id) && <Button key={`close-${c.id}`} label="畳む" onPress={() => toggle(c.id)} />}
