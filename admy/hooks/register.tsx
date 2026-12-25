@@ -18,7 +18,7 @@ const ROWS_SHOWN = 8
 const RECENT_EVENT_MS = 24 * 60 * 60 * 1000
 
 // 形を変えたら shape の札を変える（読み直しをまたいで残る古い値を受け取らないため）
-const view = atom({ plugin: 'admy', key: 'view' } as const, null, { shape: 'view-2' })
+const view = atom({ plugin: 'admy', key: 'view' } as const, null, { shape: 'view-3' })
 const tick = atom({ plugin: 'admy', key: 'tick' } as const, null, { shape: 'tick-2' })
 // 開いて見ている監視のタスク ID と、「ほか n 件」を開いたか
 const expanded = atom({ plugin: 'admy', key: 'expanded' } as const, [] as string[], { shape: 'expanded-1' })
@@ -26,6 +26,8 @@ const showAll = atom({ plugin: 'admy', key: 'showAll' } as const, false, { shape
 // 判断待ちで「まだ」を押したタスクと、「完了にする」を依頼したタスク
 const dismissed = atom({ plugin: 'admy', key: 'dismissed' } as const, [] as string[], { shape: 'dismissed-1' })
 const requested = atom({ plugin: 'admy', key: 'requested' } as const, [] as string[], { shape: 'requested-1' })
+// 「元のセッション」を開くよう頼んだタスク（そのターンが終わるまで、ボタンの代わりに印を出す）
+const opening = atom({ plugin: 'admy', key: 'opening' } as const, [] as string[], { shape: 'opening-1' })
 
 // 監視スクリプトを同時に2つ動かさない（モジュールの読み直しで最初からになる）
 let running = false
@@ -41,7 +43,12 @@ type Task = {
   notes?: string | null
   waiting_for?: string | null
   watch?: Watch
+  origin_session?: string | null
 }
+
+// 登録元のセッションの ID として受け付ける形（台帳に書かれた値をそのまま依頼文に入れないため）
+const SESSION_ID = /^local_[0-9a-f-]{36}$/i
+export const originOf = (t: Task): string | null => (t.origin_session && SESSION_ID.test(t.origin_session) ? t.origin_session : null)
 
 type WatchState = Record<string, { last_checked_at?: string | null; last_result?: string | null; last_error?: string | null; last_event_at?: string | null }>
 
@@ -148,6 +155,7 @@ export function toCards(tasks: Task[], ws: WatchState, now: number): Card[] {
       lastResult: s?.last_result ?? null,
       lastError: s?.last_error ?? null,
       lastEventAt: s?.last_event_at ?? null,
+      originSession: originOf(t),
     })
   }
   return cards.sort((a, b) => order[a.kind] - order[b.kind])
@@ -300,6 +308,7 @@ export const register: Register = on => {
     if (await isAdmySession($)) {
       // 「完了にする」の依頼は、そのターンで処理された。完了にならなかったタスクには、またボタンを出す
       await update($, requested, () => [])
+      await update($, opening, () => [])
       await refreshView($)
     }
     return result
@@ -313,7 +322,26 @@ export const register: Register = on => {
     const all = await read($, showAll)
     const later = await read($, dismissed)
     const asked = await read($, requested)
+    const opened = await read($, opening)
     const now = Date.now()
+
+    const askOpen = async (c: Card) => {
+      if (!c.originSession) return
+      await update($, opening, list => (list.includes(c.id) ? list : [...list, c.id]))
+      void $.prompt
+        .submit({
+          text: `【アドミーさんへの依頼】パネルの「元のセッション」が押されました: ${c.id}「${c.title}」の登録元のセッション ${c.originSession}。CLAUDE.md の「元のセッションを開く依頼を受けたとき」の手順で処理してください。`,
+        })
+        .catch(() => undefined)
+    }
+    const originButton = (c: Card) =>
+      !c.originSession ? null : opened.includes(c.id) ? (
+        <Text size="footnote" dimColor>
+          元のセッションを開くよう頼みました
+        </Text>
+      ) : (
+        <Button key={`origin-${c.id}`} label="元のセッション" onPress={() => askOpen(c)} />
+      )
 
     const toggle = (id: string) =>
       update($, expanded, list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]))
@@ -355,6 +383,7 @@ export const register: Register = on => {
           {c.id}
         </Text>
         {c.url && <Link href={c.url} label="開く" />}
+        {originButton(c)}
         {c.watchType && <Button key={`check-${c.id}`} label="確認" onPress={() => runWatch($, c.id)} />}
         {(c.kind !== 'decision' || later.includes(c.id)) && doneButton(c, '完了')}
         {open.includes(c.id) && <Button key={`close-${c.id}`} label="畳む" onPress={() => toggle(c.id)} />}

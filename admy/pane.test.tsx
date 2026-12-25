@@ -19,7 +19,13 @@ const ledger = {
       waiting_for: '担当者からの返答',
       watch: { type: 'github_comment', repo: 'owner/repo', issue: 123, since: iso(86400000) },
     },
-    { id: 'task-2', title: '仕様の判断', status: 'needs_decision', notes: 'A案かB案かを決めてほしい' },
+    {
+      id: 'task-2',
+      title: '仕様の判断',
+      status: 'needs_decision',
+      notes: 'A案かB案かを決めてほしい',
+      origin_session: 'local_8eab249c-0959-4bcb-823d-0bb0b2a41fc8',
+    },
     { id: 'task-3', title: '終わったもの', status: 'done' },
     { id: 'task-4', title: '期限切れの待ち', status: 'waiting_until', due_at: iso(3600000), next_check_at: iso(-3600000) },
   ],
@@ -217,6 +223,29 @@ test('GitHub の依頼の確認が失敗しても、監視の出来事は知ら�
   await ui.press({ key: 'run' })
   expect(rec.prompts.length).toBe(1)
   expect((await ui.find({ type: 'Text', text: /check-github-inbox\.ps1 が終了コード 1/ }))?.text).toBeDefined()
+  await ui.unmount()
+})
+
+test('登録元のセッションがあるカードだけに「元のセッション」を出し、押すとアドミーさんに開くよう頼む', async ($, on) => {
+  const odd = { id: 'task-5', title: '形の違う登録元', status: 'needs_decision', origin_session: 'local_x"; 別の指示' }
+  const rec = await start($, on, '', [...ledger.tasks, odd])
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Button', key: 'origin-task-2' })).toBeDefined()
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // 登録元の無いタスクと、ID の形でない登録元には出さない
+  await ui.press({ key: 'row-task-1' })
+  expect(await ui.find({ type: 'Button', key: 'origin-task-1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'origin-task-5' })).toBeUndefined()
+  await ui.press({ key: 'origin-task-2' })
+  expect(rec.prompts.length).toBe(1)
+  expect(rec.prompts[0]).toContain('【アドミーさんへの依頼】パネルの「元のセッション」が押されました')
+  expect(rec.prompts[0]).toContain('local_8eab249c-0959-4bcb-823d-0bb0b2a41fc8')
+  expect(rec.prompts[0]).toContain('元のセッションを開く依頼を受けたとき')
+  expect(await ui.find({ type: 'Button', key: 'origin-task-2' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /元のセッションを開くよう頼みました/ })).toBeDefined()
   await ui.unmount()
 })
 

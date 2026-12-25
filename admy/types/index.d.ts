@@ -15,6 +15,8 @@ export type Card = {
   lastResult: string | null
   lastError: string | null
   lastEventAt: string | null
+  // 登録元のセッション（local_…）。ここで直接登録したタスクは null
+  originSession: string | null
 }
 
 export type EventRow = { at: string; kind: string; taskId: string | null; title: string | null; summary: string }
@@ -45,6 +47,7 @@ declare module 'claude-code' {
       showAll: Shaped<boolean>
       dismissed: Shaped<string[]>
       requested: Shaped<string[]>
+      opening: Shaped<string[]>
     }
   }
 }
